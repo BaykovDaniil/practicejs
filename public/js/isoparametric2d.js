@@ -3,6 +3,7 @@ import { axialForcesPrint, cg, logm, printResult, printSCR } from "./helper.js";
 // import { sqrt } from "three/tsl";
 // COO -> CSR на следующую пару сделать
 // на следующей парепосчитаем перемещения, напряжения, деформации с тепловыми расширениями и морфирование, поверхностные силы(численно интегрировать, [ie, грань, P])
+// поверхностыне силы и бесконечные конечные элементы
 
 class Isoparametric2d {
 
@@ -43,6 +44,11 @@ class Isoparametric2d {
         0.0, -1e-3,
         0.0, -1e-3
     ];
+
+    this.surfaceLoads = [ // [ie, грань, P], грань локальными номерами узлов
+      [0, 2, 1e-3],
+    ];
+
 
     // this.ieload = { // [py,mz]
     //     0: [10, 10],
@@ -346,6 +352,71 @@ class Isoparametric2d {
 
   }
 
+  addSurfaceLoads(load) {
+    const gauss = [-1 / Math.sqrt(3), 1 / Math.sqrt(3)];
+    const weight = [1, 1];
+
+    // [xi1Start, xi2Start, dxi1/ds, dxi2/ds]
+    // s: [-1, 1]
+    const edges = [
+      [ 0, -1,  1,  0], // 0 -> 1
+      [ 1,  0,  0,  1], // 1 -> 2
+      [ 0,  1, -1,  0], // 2 -> 3
+      [-1,  0,  0, -1], // 3 -> 0
+    ];
+
+    const shape = new Array(this.edim);
+    const deriv = new Array(this.ndim * this.edim);
+    const jac = new Array(4);
+
+    for (const [ie, face, pressure] of this.surfaceLoads) {
+      const nodes = this.elem.slice(
+        ie * this.edim,
+        (ie + 1) * this.edim
+      );
+
+      const x = nodes.map(n => this.node[n * this.ndim]);
+      const y = nodes.map(n => this.node[n * this.ndim + 1]);
+
+      const [xi1Start, xi2Start, dxi1, dxi2] = edges[face];
+
+      for (let g = 0; g < gauss.length; g++) {
+        const s = gauss[g];
+
+        const xi1 = xi1Start + s * dxi1;
+        const xi2 = xi2Start + s * dxi2;
+
+        this.getForm(shape, xi1, xi2);
+        this.getFormDeriv(deriv, xi1, xi2);
+        this.getJacMartix_opt(jac, deriv, x, y);
+
+        // производные физических координат по s
+        const dxDs = jac[0] * dxi1 + jac[1] * dxi2;
+        const dyDs = jac[2] * dxi1 + jac[3] * dxi2;
+
+        const Js = Math.hypot(dxDs, dyDs);
+        const orientation = Math.sign(this.getJacobian(jac));
+
+        // внешняя нормаль
+        const nx = orientation * dyDs / Js;
+        const ny = -orientation * dxDs / Js;
+
+        for (let p = 0; p < this.edim; p++) {
+          const k =
+            shape[p] * pressure * this.thikness * Js * weight[g];
+
+          // индекс компоненты Fx глобального узла nodes[p]
+          const dof = nodes[p] * this.udim;
+
+          load[dof] -= k * nx;
+          load[dof + 1] -= k * ny;
+        }
+      }
+    }
+  }
+
+
+
 
 //   applyKinematicCsr(N, u, f, I, J, Val) {
 //
@@ -424,6 +495,7 @@ class Isoparametric2d {
     const N = this.nsize * this.udim;
 
     const load = this.load.slice();
+    this.addSurfaceLoads(load);
 
     const gauss = [-1 / Math.sqrt(3), 1 / Math.sqrt(3)];
     const weight = [1, 1];
@@ -546,7 +618,7 @@ class Isoparametric2d {
       }
     }
 
-    this.load = load;
+
     console.log('Matrix before applying kinematic')
     this.printSCR_Matrix_new(N, N, Val.length, Val, I, J);
 
