@@ -4,6 +4,8 @@ import { axialForcesPrint, cg, logm, printResult, printSCR } from "./helper.js";
 // COO -> CSR на следующую пару сделать
 // на следующей парепосчитаем перемещения, напряжения, деформации с тепловыми расширениями и морфирование, поверхностные силы(численно интегрировать, [ie, грань, P])
 // поверхностыне силы и бесконечные конечные элементы
+// для селективного использовать v=0.49999 и справнить
+// массовые силы, поверхностные, тепловые
 
 class Isoparametric2d {
 
@@ -17,7 +19,7 @@ class Isoparametric2d {
     this.udim = Isoparametric2d.udim;
     this.kdim = Isoparametric2d.kdim;
 
-    this.pdim = 3;
+    // this.pdim = 3;
     this.elem = [
       0, 1, 2, 3
     ];
@@ -62,6 +64,72 @@ class Isoparametric2d {
       undefined, undefined,
       0.0, undefined,
     ];
+
+    this.infinite = {};
+
+
+
+
+
+
+// const a = 1;
+// const R = 8 * a;
+// const nTheta = 256;
+// const nRadial = 96;
+// const T = 1;
+//
+// this.kirschSectors = nTheta;
+// this.kirschT = T;
+// this.elastic = [20.6, 0.3];
+// this.flag = "ПН";
+// this.thikness = 1.0;
+// this.alpha = 11.3e-6;
+// this.thetta = 0;
+//
+// this.node = [];
+// this.elem = [];
+// this.infinite = {};
+// this.surfaceLoads = [];
+//
+// for (let j = 0; j <= nRadial; j++) {
+//   for (let k = 0; k < nTheta; k++) {
+//     const theta = 2 * Math.PI * k / nTheta;
+//     const c = Math.cos(theta), s = Math.sin(theta);
+//     const rMax = R / Math.max(Math.abs(c), Math.abs(s));
+//     const r = a * (rMax / a) ** (j / nRadial);
+//     this.node.push(r * c, r * s);
+//   }
+// }
+//
+// for (let k = 0; k < nTheta; k++) {
+//   const P = nRadial * nTheta + k;
+//   this.node.push(2 * this.node[2*P], 2 * this.node[2*P + 1]);
+// }
+//
+// for (let j = 0; j < nRadial; j++) {
+//   for (let k = 0; k < nTheta; k++) {
+//     const k1 = (k + 1) % nTheta;
+//     const i = j * nTheta + k, i1 = j * nTheta + k1;
+//     this.elem.push(i, i + nTheta, i1 + nTheta, i1);
+//   }
+// }
+//
+// for (let k = 0; k < nTheta; k++) {
+//   const k1 = (k + 1) % nTheta;
+//   const P = nRadial * nTheta + k1, P1 = nRadial * nTheta + k;
+//   const Q = P + nTheta, Q1 = P1 + nTheta;
+//   const ie = this.elem.length / 4;
+//   this.elem.push(P, Q, Q1, P1);
+//   this.infinite[ie] = true;
+//
+//   const theta = 2 * Math.PI * (k + 0.5) / nTheta;
+//   if (Math.abs(Math.cos(theta)) > Math.abs(Math.sin(theta))) {
+//     this.surfaceLoads.push([ie, 1, -T]);
+//   }
+// }
+//
+// this.load  = new Array(this.node.length).fill(0);
+// this.bound = new Array(this.node.length).fill(undefined);
 
     this.solve();
   }
@@ -117,6 +185,20 @@ class Isoparametric2d {
     result[6] =  1 / 4 * (1 + xi1);
     result[7] =  1 / 4 * (1 - xi1);
 
+  }
+
+  infiniteDeriv(xi, eta) {
+    const N1 = (1 + eta) / 2;
+    const N0 = (1 - eta) / 2;
+    const NP = -2 * xi / (1 - xi);
+    const NQ = (1 + xi) / (1 - xi);
+    const dQ = 2 / (1 - xi)**2;
+
+    // P, Q, Q1, P1: 4 Dxi, 4 Deta.
+    return [
+      [-N1*dQ, N1*dQ, N0*dQ, -N0*dQ, NP/2, NQ/2, -NQ/2, -NP/2],
+      [-N1/2, 0, 0, -N0/2, (1-xi)/4, 0, 0, -(1-xi)/4],
+    ];
   }
 
   getJacMartix(result, xi1, xi2, x1, x2, x3, x4, y1, y2, y3, y4) {
@@ -352,6 +434,82 @@ class Isoparametric2d {
 
   }
 
+  infiniteData(load) {
+    const parent = new Array(this.nsize);
+    const ray = new Array(this.nsize);
+    const count = new Array(this.nsize).fill(0);
+    const pressure = new Array(4 * this.esize).fill(0);
+    const faces = [];
+    const bases = [];
+
+    for (const [ie, face, p] of this.surfaceLoads) {
+      pressure[4 * ie + face] += p;
+    }
+
+    for (let ie = 0; ie < this.esize; ie++) {
+      if (!this.infinite[ie]) continue;
+
+      const [P, Q, Q1, P1] = this.elem.slice(4 * ie, 4 * ie + 4);
+      const x = i => this.node[2*i];
+      const y = i => this.node[2*i + 1];
+      const ax = x(Q) - x(P), ay = y(Q) - y(P);
+      const bx = x(Q1) - x(P1), by = y(Q1) - y(P1);
+      const ex = x(P1) - x(P), ey = y(P1) - y(P);
+      const sign = Math.sign(ax*ey - ay*ex);
+
+      // Внешняя нормаль к грани и заданное на ней давление.
+      const face = (f, dx, dy) => {
+        const L = Math.hypot(dx, dy);
+        return [sign*dy/L, -sign*dx/L, pressure[4*ie + f]];
+      };
+
+      // Направление RR1; для равных параллельных лучей берём направление PP1.
+      let dx = bx - ax, dy = by - ay;
+      if (dx === 0 && dy === 0) {
+        dx = ex;
+        dy = ey;
+      }
+      faces.push(face(1, dx, dy));
+
+      parent[Q] = P;
+      parent[Q1] = P1;
+      ray[Q] = face(0, ax, ay);
+      ray[Q1] = face(2, -bx, -by);
+      count[Q]++;
+      count[Q1]++;
+      bases.push([P, P1, -sign*ey, sign*ex]);
+    }
+
+    // Общий луч двух элементов является внутренней гранью.
+    for (let q = 0; q < this.nsize; q++) {
+      if (count[q] === 1) faces.push(ray[q]);
+    }
+
+    let xx = 0, yy = 0, xy = 0;
+    if (faces.length) {
+      const [nx, ny, p] = faces[0];
+      let p2 = 0;
+      for (const [mx, my, pm] of faces) {
+        if (Math.abs(nx*my - ny*mx) > 1e-10) {
+          p2 = pm;
+          break;
+        }
+      }
+      xx = -p*nx*nx - p2*ny*ny;
+      yy = -p*ny*ny - p2*nx*nx;
+      xy = (p2 - p)*nx*ny;
+    }
+
+    // Вычитаем тягу дальнего поля на основании; nxL, nyL включают его длину.
+    for (const [P, P1, nxL, nyL] of bases) {
+      for (const i of [P, P1]) {
+        load[2*i]     -= this.thikness/2 * (xx*nxL + xy*nyL);
+        load[2*i + 1] -= this.thikness/2 * (xy*nxL + yy*nyL);
+      }
+    }
+    return {parent, xx, yy, xy};
+  }
+
   addSurfaceLoads(load) {
     const gauss = [-1 / Math.sqrt(3), 1 / Math.sqrt(3)];
     const weight = [1, 1];
@@ -370,6 +528,7 @@ class Isoparametric2d {
     const jac = new Array(4);
 
     for (const [ie, face, pressure] of this.surfaceLoads) {
+      if (this.infinite[ie] && face !== 3) continue;
       const nodes = this.elem.slice(
         ie * this.edim,
         (ie + 1) * this.edim
@@ -495,6 +654,20 @@ class Isoparametric2d {
     const N = this.nsize * this.udim;
 
     const load = this.load.slice();
+    const {parent, xx, yy, xy} = this.infiniteData(load);
+
+    const A = lambda + 2*mu, den = (A-lambda)*(A+lambda);
+    const ex = (A*xx - lambda*yy)/den;
+    const ey = (A*yy - lambda*xx)/den;
+    const exy = xy/(2*mu);
+
+    const uFar = [];
+    for (let p = 0; p < this.nsize; p++) {
+      const x = this.node[2*p] - this.node[0];
+      const y = this.node[2*p + 1] - this.node[1];
+      uFar.push(ex*x + exy*y, exy*x + ey*y);
+    }
+
     this.addSurfaceLoads(load);
 
     const gauss = [-1 / Math.sqrt(3), 1 / Math.sqrt(3)];
@@ -539,9 +712,12 @@ class Isoparametric2d {
       for (let i = 0; i < gauss.length; i++) {
         for (let j = 0; j < gauss.length; j++) {
 
-          const deriv = gaussDeriv[i * gauss.length + j];
+          const finite = gaussDeriv[i * gauss.length + j];
+          const [geometry, deriv] = this.infinite[ie]
+            ? this.infiniteDeriv(gauss[i], gauss[j])
+            : [finite, finite];
 
-          this.getJacMartix_opt(jacMatrix, deriv, x, y);
+          this.getJacMartix_opt(jacMatrix, geometry, x, y);
 
           const det = this.getJacobian(jacMatrix);
           this.getJacInverse(jacInverse, jacMatrix);
@@ -573,6 +749,13 @@ class Isoparametric2d {
           // }
 
           const k = this.thikness * Math.abs(det) * weight[i] * weight[j];
+
+          if (!this.infinite[ie]) {
+            for (let p = 0; p < this.edim; p++) {
+              load[2*P[p]]     -= k * (xx*dNdx[p] + xy*dNdy[p]);
+              load[2*P[p] + 1] -= k * (xy*dNdx[p] + yy*dNdy[p]);
+            }
+          }
 
           for (let p = 0; p < this.edim; p++) {
             for (let q = 0; q < this.edim; q++) {
@@ -620,13 +803,30 @@ class Isoparametric2d {
 
 
     console.log('Matrix before applying kinematic')
-    this.printSCR_Matrix_new(N, N, Val.length, Val, I, J);
+    // this.printSCR_Matrix_new(N, N, Val.length, Val, I, J);
 
     const bound = this.bound.slice();
 
+    for (let i = 0; i < N; i++) {
+      if (bound[i] !== undefined) bound[i] -= uFar[i];
+    }
+    for (let q = 0; q < this.nsize; q++) {
+      const p = parent[q];
+      if (p === undefined) continue;
+
+      for (let c = 0; c < 2; c++) {
+        const i = 2*q + c, j = 2*p + c;
+        load[j] += load[i]/2;
+        load[i] = 0;
+        if (bound[i] !== undefined) bound[j] = 2*bound[i];
+        bound[i] = 0;
+        Val[this.getCsrIndex(i, i, I, J)] = 1;
+      }
+    }
+
     this.applyKinematicCsr(N, bound, load, I, J, Val);
     console.log('Matrix after applying kinematic')
-    this.printSCR_Matrix_new(N, N, Val.length, Val, I, J);
+    // this.printSCR_Matrix_new(N, N, Val.length, Val, I, J);
 
     const result = new Array(N).fill(0);
 
@@ -637,68 +837,139 @@ class Isoparametric2d {
       throw new Error(`cg: решение не получено, error = ${error}`);
     };
 
-    printResult(this.ndim, this.node, result, 14, 6);
+    for (let q = 0; q < this.nsize; q++) {
+      const p = parent[q];
+      if (p !== undefined) {
+        result[2*q]     = result[2*p]/2;
+        result[2*q + 1] = result[2*p + 1]/2;
+      }
+    }
+    const correction = result.slice();
+    for (let i = 0; i < N; i++) result[i] += uFar[i];
+    this.result = result;
+    // printResult(this.ndim, this.node, result, 14, 6);
 
     // в центре конечного элемента
-    const centerResults = [];
-    this.getFormDeriv(deriv, 0, 0);
-    for(let ie = 0; ie < this.esize; ie++) {
-      for(let p = 0; p < this.edim; p++) {
-        P[p] = this.elem[ie * this.edim + p];
-        x[p] = this.node[P[p] * this.ndim];
-        y[p] = this.node[P[p] * this.ndim + 1];
-      }
-      this.getJacMartix_opt(jacMatrix, deriv, x, y);
-      const det = this.getJacobian(jacMatrix);
-      this.getJacInverse(jacInverse, jacMatrix);
+//     const centerResults = [];
+//     this.getFormDeriv(deriv, 0, 0);
+//     for(let ie = 0; ie < this.esize; ie++) {
+//       for(let p = 0; p < this.edim; p++) {
+//         P[p] = this.elem[ie * this.edim + p];
+//         x[p] = this.node[P[p] * this.ndim];
+//         y[p] = this.node[P[p] * this.ndim + 1];
+//       }
+//       const [centerGeom, centerField] = this.infinite[ie]
+//         ? this.infiniteDeriv(0, 0)
+//         : [deriv, deriv];
+//       this.getJacMartix_opt(jacMatrix, centerGeom, x, y);
+//       const det = this.getJacobian(jacMatrix);
+//       this.getJacInverse(jacInverse, jacMatrix);
+//
+//       let eps_11 = ex;
+//       let eps_22 = ey;
+//       let eps_12 = exy;
+//
+//       for (let p = 0; p < this.edim; p++) {
+//         const dNx = jacInverse[0] * centerField[p]
+//                   + jacInverse[2] * centerField[this.edim + p];
+//
+//         const dNy = jacInverse[1] * centerField[p]
+//                   + jacInverse[3] * centerField[this.edim + p];
+//
+//         const ux = correction[P[p] * this.udim];
+//         const uy = correction[P[p] * this.udim + 1];
+//
+//         eps_11 += dNx * ux;
+//         eps_22 += dNy * uy;
+//         eps_12 += 0.5 * (dNy * ux + dNx * uy);
+//       }
+//
+//       centerResults.push({
+//         ie,
+//         x: this.infinite[ie] ? (x[1]+x[2])/2 : x.reduce((sum, value) => sum + value, 0) / this.edim,
+//         y: this.infinite[ie] ? (y[1]+y[2])/2 : y.reduce((sum, value) => sum + value, 0) / this.edim,
+//
+//         eps_11,
+//         eps_22,
+//         eps_12,
+//
+//         sigma_11: (lambda + 2 * mu) * eps_11 + lambda * eps_22,
+//         sigma_22: lambda * eps_11 + (lambda + 2 * mu) * eps_22,
+//         sigma_12: 2 * mu * eps_12,
+//       });
+//     }
+//
+//     const e = value => value.toExponential(3).padStart(14);
+//     console.log(
+//       "  ie             x             y        eps_11        eps_22        eps_12      sigma_11      sigma_22      sigma_12"
+//     );
+//     for(const r of centerResults) {
+//       console.log(
+//         String(r.ie).padStart(4) +
+//         e(r.x) + e(r.y) +
+//         e(r.eps_11) + e(r.eps_22) + e(r.eps_12) +
+//         e(r.sigma_11) + e(r.sigma_22) + e(r.sigma_12)
+//       );
+//     }
 
-      let eps_11 = 0;
-      let eps_22 = 0;
-      let eps_12 = 0;
 
-      for (let p = 0; p < this.edim; p++) {
-        const dNx = jacInverse[0] * deriv[p]
-                  + jacInverse[2] * deriv[this.edim + p];
 
-        const dNy = jacInverse[1] * deriv[p]
-                  + jacInverse[3] * deriv[this.edim + p];
-
-        const ux = result[P[p] * this.udim];
-        const uy = result[P[p] * this.udim + 1];
-
-        eps_11 += dNx * ux;
-        eps_22 += dNy * uy;
-        eps_12 += 0.5 * (dNy * ux + dNx * uy);
-      }
-
-      centerResults.push({
-        ie,
-        x: x.reduce((sum, value) => sum + value, 0) / this.edim,
-        y: y.reduce((sum, value) => sum + value, 0) / this.edim,
-
-        eps_11,
-        eps_22,
-        eps_12,
-
-        sigma_11: (lambda + 2 * mu) * eps_11 + lambda * eps_22,
-        sigma_22: lambda * eps_11 + (lambda + 2 * mu) * eps_22,
-        sigma_12: 2 * mu * eps_12,
-      });
-    }
-
-    const e = value => value.toExponential(3).padStart(14);
-    console.log(
-      "  ie             x             y        eps_11        eps_22        eps_12      sigma_11      sigma_22      sigma_12"
-    );
-    for(const r of centerResults) {
-      console.log(
-        String(r.ie).padStart(4) +
-        e(r.x) + e(r.y) +
-        e(r.eps_11) + e(r.eps_22) + e(r.eps_12) +
-        e(r.sigma_11) + e(r.sigma_22) + e(r.sigma_12)
-      );
-    }
-
+// if (this.kirschSectors) {
+//   const nTheta = this.kirschSectors, T = this.kirschT;
+//
+//   const stressAtCorner = (ie, eta) => {
+//     for (let p = 0; p < 4; p++) {
+//       P[p] = this.elem[4*ie + p];
+//       x[p] = this.node[2*P[p]];
+//       y[p] = this.node[2*P[p] + 1];
+//     }
+//     this.getFormDeriv(deriv, -1, eta);
+//     this.getJacMartix_opt(jacMatrix, deriv, x, y);
+//     this.getJacInverse(jacInverse, jacMatrix);
+//
+//     let epsX = 0, epsY = 0, gammaXY = 0;
+//     for (let p = 0; p < 4; p++) {
+//       const dNx = jacInverse[0] * deriv[p] + jacInverse[2] * deriv[4+p];
+//       const dNy = jacInverse[1] * deriv[p] + jacInverse[3] * deriv[4+p];
+//       const ux = result[2*P[p]], uy = result[2*P[p] + 1];
+//       epsX += dNx * ux;
+//       epsY += dNy * uy;
+//       gammaXY += dNy * ux + dNx * uy;
+//     }
+//     return [
+//       (lambda + 2*mu) * epsX + lambda * epsY,
+//       lambda * epsX + (lambda + 2*mu) * epsY,
+//       mu * gammaXY
+//     ];
+//   };
+//
+//   const rows = [];
+//   let Kt = -Infinity;
+//   for (let k = 0; k < nTheta; k++) {
+//     const prev = stressAtCorner((k + nTheta - 1) % nTheta, 1);
+//     const next = stressAtCorner(k, -1);
+//     const sx = (prev[0] + next[0]) / 2;
+//     const sy = (prev[1] + next[1]) / 2;
+//     const txy = (prev[2] + next[2]) / 2;
+//
+//     const theta = 2 * Math.PI * k / nTheta;
+//     const c = Math.cos(theta), s = Math.sin(theta);
+//     const hoop = (sx*s*s + sy*c*c - 2*txy*s*c) / T;
+//     Kt = Math.max(Kt, hoop);
+//
+//     if (k === 0 || k === nTheta/8 || k === nTheta/4) {
+//       rows.push({
+//         "θ, град": 360 * k / nTheta,
+//         "σθθ, МКЭ": hoop.toFixed(6),
+//         "σθθ, Кирш": (1 - 2*Math.cos(2*theta)).toFixed(6),
+//         "σrr, МКЭ": ((sx*c*c + sy*s*s + 2*txy*s*c) / T).toFixed(6),
+//         "τrθ, МКЭ": (((sy-sx)*c*s + txy*(c*c-s*s)) / T).toFixed(6)
+//       });
+//     }
+//   }
+//   console.table(rows);
+//   return 0;
+// }
     return 0;
   }
 
