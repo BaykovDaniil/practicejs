@@ -36,9 +36,10 @@ export class FEM {
   	const geometry = this.createGeometry();
 
   	const material = new MeshBasicMaterial( {
-  		color: 0xff0000,
+  		// color: 0xff0000,
       // flatShading: true,
-      wireframe: true
+      wireframe: false,
+      vertexColors: true
   	} );
 
     this.mesh = new Mesh(geometry, material);
@@ -115,6 +116,20 @@ export class FEM {
     const dis = [];
 
     const position = [];
+    const color = [];
+    let max = 0;
+    let min = 100;
+    let r = 0;
+    this.initia_colors();
+
+    for (let i = 0; i < nsize * udim / 2; i++){
+      r = Math.sqrt(result[2 * i] * result[2 * i] + result[2 * i] * result[2 * i]);
+      if (r > max)
+        max = r;
+      if (r < min)
+        min = r;
+    }
+
     for (let ie = 0; ie < esize; ie++){
       const P = [];
       for (let p = 0; p < edim; p++){
@@ -130,62 +145,72 @@ export class FEM {
         node[ndim * P[2] + 0], node[ndim * P[2] + 1], 0, //v2
         node[ndim * P[3] + 0], node[ndim * P[3] + 1], 0, //v3
       );
-      dis.push(
-        scale2*result[2 * P[0] + 0], scale2*result[2 * P[0] + 1], 0,
-        scale2*result[2 * P[1] + 0], scale2*result[2 * P[1] + 1], 0,
-        scale2*result[2 * P[2] + 0], scale2*result[2 * P[2] + 1], 0,
+      color.push(
+        ...this.colorFunc(max, min, Math.sqrt(result[2 * P[0] + 0]*result[2 * P[0] + 0] + result[2 * P[0] + 1]*result[2 * P[0] + 1])), //v0
+        ...this.colorFunc(max, min, Math.sqrt(result[2 * P[1] + 0]*result[2 * P[1] + 0] + result[2 * P[1] + 1]*result[2 * P[1] + 1])), //v1
+        ...this.colorFunc(max, min, Math.sqrt(result[2 * P[2] + 0]*result[2 * P[2] + 0] + result[2 * P[2] + 1]*result[2 * P[2] + 1])), //v2
 
-        scale2*result[2 * P[0] + 0], scale2*result[2 * P[0] + 1], 0,
-        scale2*result[2 * P[2] + 0], scale2*result[2 * P[2] + 1], 0,
-        scale2*result[2 * P[3] + 0], scale2*result[2 * P[3] + 1], 0,
+        ...this.colorFunc(max, min, Math.sqrt(result[2 * P[0] + 0]*result[2 * P[0] + 0] + result[2 * P[0] + 1]*result[2 * P[0] + 1])), //v0
+        ...this.colorFunc(max, min, Math.sqrt(result[2 * P[2] + 0]*result[2 * P[2] + 0] + result[2 * P[2] + 1]*result[2 * P[2] + 1])), //v2
+        ...this.colorFunc(max, min, Math.sqrt(result[2 * P[3] + 0]*result[2 * P[3] + 0] + result[2 * P[3] + 1]*result[2 * P[3] + 1])), //v3
+      );
+      dis.push(
+        scale2 * result[2 * P[0] + 0], scale2 * result[2 * P[0] + 1], 0,
+        scale2 * result[2 * P[1] + 0], scale2 * result[2 * P[1] + 1], 0,
+        scale2 * result[2 * P[2] + 0], scale2 * result[2 * P[2] + 1], 0,
+
+        scale2 * result[2 * P[0] + 0], scale2 * result[2 * P[0] + 1], 0,
+        scale2 * result[2 * P[2] + 0], scale2 * result[2 * P[2] + 1], 0,
+        scale2 * result[2 * P[3] + 0], scale2 * result[2 * P[3] + 1], 0,
       )
     }
 
     geometry.setAttribute('position', new Float32BufferAttribute(position, 3));
-    const positionAttribute = geometry.attributes.position;
+    geometry.setAttribute('color', new Float32BufferAttribute(color, 3));
+    // const positionAttribute = geometry.attributes.position;
 
-    for (let i = 0; i < positionAttribute.count; i++){
-
-      const x = positionAttribute.getX(i);
-      const y = positionAttribute.getY(i);
-      const z = positionAttribute.getZ(i);
-
-      // defPositions.push(
-      //   x * scale,
-      //   y * scale,
-      //   z * scale
-      // )
-
-    }
+//     for (let i = 0; i < positionAttribute.count; i++){
 //
-    const position2 = []
-    for (let ie = 0; ie < esize; ie++){
-      const P = [];
-      for (let p = 0; p < edim; p++){
-        P.push(elem[ie * edim + p]);
-      }
+//       const x = positionAttribute.getX(i);
+//       const y = positionAttribute.getY(i);
+//       const z = positionAttribute.getZ(i);
+//
+//       // defPositions.push(
+//       //   x * scale,
+//       //   y * scale,
+//       //   z * scale
+//       // )
+//
+//     }
+//
+//     const position2 = []
+//     for (let ie = 0; ie < esize; ie++){
+//       const P = [];
+//       for (let p = 0; p < edim; p++){
+//         P.push(elem[ie * edim + p]);
+//       }
+//
+//       position2.push(
+//         node[ndim * P[0] + 0], node[ndim * P[0] + 1], 0, //v0
+//         node[ndim * P[1] + 0], node[ndim * P[1] + 1], 0, //v1
+//         node[ndim * P[2] + 0], node[ndim * P[2] + 1], 0, //v2
+//
+//         node[ndim * P[0] + 0], node[ndim * P[0] + 1], 0, //v0
+//         node[ndim * P[2] + 0], node[ndim * P[2] + 1], 0, //v2
+//         node[ndim * P[3] + 0], node[ndim * P[3] + 1], 0, //v3
+//       );
+//       dis.push(
+//         scale2*result[2 * P[0] + 0], scale2*result[2 * P[0] + 1], 0,
+//         scale2*result[2 * P[1] + 0], scale2*result[2 * P[1] + 1], 0,
+//         scale2*result[2 * P[2] + 0], scale2*result[2 * P[2] + 1], 0,
+//
+//         scale2*result[2 * P[0] + 0], scale2*result[2 * P[0] + 1], 0,
+//         scale2*result[2 * P[2] + 0], scale2*result[2 * P[2] + 1], 0,
+//         scale2*result[2 * P[3] + 0], scale2*result[2 * P[3] + 1], 0,
+//       )
+//     }
 
-      position2.push(
-        node[ndim * P[0] + 0], node[ndim * P[0] + 1], 0, //v0
-        node[ndim * P[1] + 0], node[ndim * P[1] + 1], 0, //v1
-        node[ndim * P[2] + 0], node[ndim * P[2] + 1], 0, //v2
-
-        node[ndim * P[0] + 0], node[ndim * P[0] + 1], 0, //v0
-        node[ndim * P[2] + 0], node[ndim * P[2] + 1], 0, //v2
-        node[ndim * P[3] + 0], node[ndim * P[3] + 1], 0, //v3
-      );
-      dis.push(
-        scale2*result[2 * P[0] + 0], scale2*result[2 * P[0] + 1], 0,
-        scale2*result[2 * P[1] + 0], scale2*result[2 * P[1] + 1], 0,
-        scale2*result[2 * P[2] + 0], scale2*result[2 * P[2] + 1], 0,
-
-        scale2*result[2 * P[0] + 0], scale2*result[2 * P[0] + 1], 0,
-        scale2*result[2 * P[2] + 0], scale2*result[2 * P[2] + 1], 0,
-        scale2*result[2 * P[3] + 0], scale2*result[2 * P[3] + 1], 0,
-      )
-    }
-
-    for (let i = 0; i < position2.length; i++)
+    for (let i = 0; i < position.length; i++)
       defPositions.push(position[i] + dis[i])
 
     // geometry.morphTargetsRelative = true;
@@ -194,60 +219,51 @@ export class FEM {
     geometry.computeBoundingBox();
     return geometry;
 
+  }
 
+  initia_colors() {
+    this.colors = new Array(4);
+    this.points = new Array(4);
 
-    // geometry.setIndex(i);
-    // geometry.computeBoundingBox();
+    this.colors[0]=[0.,0.,0.6];
+    this.colors[1]=[0.,1.,1.];
+    this.colors[2]=[0.0,1.0,0.];
+    this.colors[3]=[1.0,1.0,0.];
+    this.colors[4]=[1.0,0.0,0.];
+    this.points[0]=0.;
+    this.points[1]=0.15;
+    this.points[2]=0.5;
+    this.points[3]=0.65;
+    this.points[4]=1.0;
+  }
 
-    // geometry.morphTargetsRelative = true;
-    // geometry.morphAttributes.position = [new Float32BufferAttribute(displacements, 3)];
-    return geometry;
+  gradian(c1, c2, a) {
+    return [
+      c1[0] + a * (c2[0] - c1[0]),
+      c1[1] + a * (c2[1] - c1[1]),
+      c1[2] + a * (c2[2] - c1[2])
+    ];
+  }
 
-		// create an empty array to  hold targets for the attribute we want to morph
-		// morphing positions and normals is supported
-		geometry.morphAttributes.position = [];
+  colorFunc(max, min, r) {
 
-		// the original positions of the cube's vertices
-		// const positionAttribute = geometry.attributes.position;
+    const weight = ((max - min) * r - max * min + min * min) / (max * max - min * max - min * max + min * min);
 
-		// for the first morph target we'll move the cube's vertices onto the surface of a sphere
-		const spherePositions = [];
+    if(weight <= this.points[0]){
+      return this.colors[0];
+    }
+    if(weight >= this.points[4]){
+      return this.colors[4];
+    }
+    for(let i=1; i < 5; i++){
+      if(weight < this.points[i]){
+        const a = (weight - this.points[i-1]) / (this.points[i] - this.points[i-1]);
+          return this.gradian(this.colors[i-1], this.colors[i], a);
+      }
+    }
+    return [1, 1, 1];
 
-		// for the second morph target, we'll twist the cubes vertices
-		const twistPositions = [];
-		const direction = new Vector3( 1, 0, 0 );
-		const vertex = new Vector3();
-
-		for ( let i = 0; i < positionAttribute.count; i ++ ) {
-
-			const x = positionAttribute.getX( i );
-			const y = positionAttribute.getY( i );
-			const z = positionAttribute.getZ( i );
-
-			spherePositions.push(
-
-				x * Math.sqrt( 1 - ( y * y / 2 ) - ( z * z / 2 ) + ( y * y * z * z / 3 ) ),
-				y * Math.sqrt( 1 - ( z * z / 2 ) - ( x * x / 2 ) + ( z * z * x * x / 3 ) ),
-				z * Math.sqrt( 1 - ( x * x / 2 ) - ( y * y / 2 ) + ( x * x * y * y / 3 ) )
-
-			);
-
-			// stretch along the x-axis so we can see the twist better
-			vertex.set( x * 2, y, z );
-
-			vertex.applyAxisAngle( direction, Math.PI * x / 2 ).toArray( twistPositions, twistPositions.length );
-
-		}
-
-		// add the spherical positions as the first morph target
-		geometry.morphAttributes.position[ 0 ] = new Float32BufferAttribute( spherePositions, 3 );
-
-		// add the twisted positions as the second morph target
-		geometry.morphAttributes.position[ 1 ] = new Float32BufferAttribute( twistPositions, 3 );
-
-		return geometry;
-
-	}
+  }
 
 	initGUI() {
 

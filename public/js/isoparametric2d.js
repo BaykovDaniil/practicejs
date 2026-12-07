@@ -6,6 +6,11 @@ import { axialForcesPrint, cg, logm, printResult, printSCR } from "./helper.js";
 // поверхностыне силы и бесконечные конечные элементы
 // для селективного использовать v=0.49999 и справнить
 // массовые силы, поверхностные, тепловые
+//
+// реализовать тепловое расширение - доп нагрузка и пересчет напрядений
+//
+// создать тепловую карту поля перемещений от min до max
+// https://www.shadertoy.com/view/4sfyWn
 
 class Isoparametric2d {
 
@@ -43,12 +48,12 @@ class Isoparametric2d {
     this.load = [ // [ux,uy]
         0.0, 0.0,
         0.0, 0.0,
-        0.0, -1e-3,
-        0.0, -1e-3
+        0.0, 0.0,
+        0.0, 0.0
     ];
 
     this.surfaceLoads = [ // [ie, грань, P], грань локальными номерами узлов
-      [0, 2, 1e-3],
+      [0, 2, 2e-3],
     ];
 
 
@@ -60,9 +65,9 @@ class Isoparametric2d {
     // Только нулевые!!!!
     this.bound = [ // [cm]: Кинематические граничные условия
       0.0, 0.0,
-      undefined, 0.0,
+      0.0, 0.0,
       undefined, undefined,
-      0.0, undefined,
+      undefined, undefined,
     ];
 
     this.infinite = {};
@@ -619,8 +624,8 @@ class Isoparametric2d {
       let line = '';
 
       for(let j = 0; j < N; j++) {
-        const value = row[j] === 0 ? '-' : row[j].toExponential(1);
-        line += value.padStart(8);
+        const value = row[j] === 0 ? '-' : row[j].toExponential(6);
+        line += value.padStart(13);
       }
 
       console.log(line);
@@ -630,6 +635,19 @@ class Isoparametric2d {
 
 
   solve() {
+
+    const flag_a = 'v';
+
+    const flag_b = 'v';
+
+    const gauss = [-1 / Math.sqrt(3), 1 / Math.sqrt(3)];
+    const weight = [1, 1];
+
+    // const gauss = [0];
+    // const weight = [2];
+
+    const gauss2 = [-1 / Math.sqrt(3), 1 / Math.sqrt(3)];
+    const weight2 = [1, 1];
 
     const portrait = [];
     this.getPortrait(portrait);
@@ -649,7 +667,10 @@ class Isoparametric2d {
     } else {
       lambda = v*E / (1-v*v);
     }
-    const mu = E / ( 2*(1+v));
+    const mu = E / (2 * (1 + v));
+
+    const centerDeriv = new Array(this.ndim * this.edim);
+    this.getFormDeriv(centerDeriv, 0, 0);
 
     const N = this.nsize * this.udim;
 
@@ -669,9 +690,6 @@ class Isoparametric2d {
     }
 
     this.addSurfaceLoads(load);
-
-    const gauss = [-1 / Math.sqrt(3), 1 / Math.sqrt(3)];
-    const weight = [1, 1];
 
     const gaussDeriv = new Array(gauss.length * gauss.length);
     for(let i = 0; i < gauss.length; i++) {
@@ -769,13 +787,83 @@ class Isoparametric2d {
               block[3] = (lambda + 2*mu) * dNdy[p] * dNdy[q]
                           + mu * dNdx[p] * dNdx[q];
 
+              if (flag_a === 'a') {
+                block[0] += mu / (6 * k);
+                block[3] += mu / (6 * k);
+              }
+
+              let trace = 0;
+              const shar = new Array(4).fill(0);
+
+//               const [geometry, deriv] = this.infinite[ie]
+//                 ? this.infiniteDeriv(gauss[i], gauss[j])
+//                 : [finite, finite];
+//
+//               this.getJacMartix_opt(jacMatrix, geometry, 0, 0);
+//
+//               const det = this.getJacobian(jacMatrix);
+//               this.getJacInverse(jacInverse, jacMatrix);
+
+              // for (let p = 0; p < this.edim; p++) {
+              //   dNdx[p] = jacInverse[0] * deriv[p]
+              //             + jacInverse[2] * deriv[this.edim + p];
+              //   dNdy[p] = jacInverse[1] * deriv[p]
+              //             + jacInverse[3] * deriv[this.edim + p];
+              // }
+
+              var grad0, k0;
+              let center = 0;
+
+              const bulk = lambda + 2 * mu / 3;
+              if (flag_b === 'b') {
+                shar[0] = bulk * dNdx[p] * dNdx[q];
+                shar[1] = bulk * dNdx[p] * dNdy[q];
+                shar[2] = bulk * dNdy[p] * dNdx[q];
+                shar[3] = bulk * dNdy[p] * dNdy[q];
+              }
+
+
               for (let a = 0; a < this.udim; a++) {
                 for (let b = 0; b < this.udim; b++) {
                   const row = p * this.udim + a;
                   const col = q * this.udim + b;
-                  elemStiffness[row * this.kdim + col] += k * block[a * this.udim + b];
+                  elemStiffness[row * this.kdim + col] += k * (block[a * this.udim + b] - shar[a * this.udim + b]);
                 }
               }
+//               this.getJacMartix_opt(jacMatrix, geometry, 0, 0);
+//
+//               const det = this.getJacobian(jacMatrix);
+
+              if (flag_b === 'b' && i === 0 && j === 0) {
+                var deriv0, k0;
+                if (p === 0 && q === 0) {
+                  const finite0 = new Array(this.ndim * this.edim);
+                  this.getFormDeriv(finite0, 0, 0);
+                  const [geometry0, shape0] = this.infinite[ie]
+                    ? this.infiniteDeriv(0, 0)
+                    : [finite0, finite0];
+
+                  deriv0 = shape0;
+                  this.getJacMartix_opt(jacMatrix, geometry0, x, y);
+                  this.getJacInverse(jacInverse, jacMatrix);
+                  k0 = 4 * this.thikness * Math.abs(this.getJacobian(jacMatrix));
+                }
+
+                const px = jacInverse[0] * deriv0[p] + jacInverse[2] * deriv0[this.edim + p];
+                const py = jacInverse[1] * deriv0[p] + jacInverse[3] * deriv0[this.edim + p];
+                const qx = jacInverse[0] * deriv0[q] + jacInverse[2] * deriv0[this.edim + q];
+                const qy = jacInverse[1] * deriv0[q] + jacInverse[3] * deriv0[this.edim + q];
+
+                const index = 2 * p * this.kdim + 2 * q;
+                const scale = k0 * bulk;
+
+                elemStiffness[index] += scale * px * qx;
+                elemStiffness[index + 1] += scale * px * qy;
+                elemStiffness[index + this.kdim] += scale * py * qx;
+                elemStiffness[index + this.kdim + 1] += scale * py * qy;
+              }
+
+              shar.fill(0);
             }
           }
         }
@@ -793,6 +881,13 @@ class Isoparametric2d {
 
               // globalStiffness[globalRow * N + globalCol] +=
               //   elemStiffness[row * this.kdim + col];
+              // let l = 0;
+              // if (globalCol === globalCol) {
+              //   l = mu / 6;
+              // }
+              // else {
+              //   l = 0;
+              // }
               const index = this.getCsrIndex(globalRow, globalCol, I, J);
               Val[index] += elemStiffness[row * this.kdim + col];
             }
@@ -801,9 +896,13 @@ class Isoparametric2d {
       }
     }
 
+    // if (flag_a === 'a') {
 
-    console.log('Matrix before applying kinematic')
-    // this.printSCR_Matrix_new(N, N, Val.length, Val, I, J);
+    // }
+
+
+    console.log('Matrix before applying kinematic');
+    this.printSCR_Matrix_new(N, N, Val.length, Val, I, J);
 
     const bound = this.bound.slice();
 
@@ -847,7 +946,7 @@ class Isoparametric2d {
     const correction = result.slice();
     for (let i = 0; i < N; i++) result[i] += uFar[i];
     this.result = result;
-    // printResult(this.ndim, this.node, result, 14, 6);
+    printResult(this.ndim, this.node, result, 14, 6);
 
     // в центре конечного элемента
 //     const centerResults = [];
