@@ -40,7 +40,7 @@ class Isoparametric2d {
     this.flag = flag; // "ПД" — плоская деформация, "ПН" — плоское напряжение
     this.thikness = 1.0; // [cm]: толщина
     this.alpha = 11.3e-06;
-    this.thetta = 100;
+    this.thetta = 10;
     // this.eparam = [ // E|N/cm2|, A|cm2|, J|cm4| by element
     //   20e+6, 30, 400,
     // ];
@@ -669,6 +669,8 @@ class Isoparametric2d {
     }
     const mu = E / (2 * (1 + v));
 
+    const sigmaT = this.alpha * this.thetta * (this.flag === "ПД" ? 3 * lambda + 2 * mu : E / (1 - v));
+
     const centerDeriv = new Array(this.ndim * this.edim);
     this.getFormDeriv(centerDeriv, 0, 0);
 
@@ -770,8 +772,11 @@ class Isoparametric2d {
 
           if (!this.infinite[ie]) {
             for (let p = 0; p < this.edim; p++) {
-              load[2*P[p]]     -= k * (xx*dNdx[p] + xy*dNdy[p]);
-              load[2*P[p] + 1] -= k * (xy*dNdx[p] + yy*dNdy[p]);
+              load[2 * P[p]]     -= k * (xx * dNdx[p] + xy * dNdy[p]);
+              load[2 * P[p] + 1] -= k * (xy * dNdx[p] + yy * dNdy[p]);
+
+              load[2 * P[p]]     += k * sigmaT * dNdx[p];
+              load[2 * P[p] + 1] += k * sigmaT * dNdy[p];
             }
           }
 
@@ -949,67 +954,71 @@ class Isoparametric2d {
     printResult(this.ndim, this.node, result, 14, 6);
 
     // в центре конечного элемента
-//     const centerResults = [];
-//     this.getFormDeriv(deriv, 0, 0);
-//     for(let ie = 0; ie < this.esize; ie++) {
-//       for(let p = 0; p < this.edim; p++) {
-//         P[p] = this.elem[ie * this.edim + p];
-//         x[p] = this.node[P[p] * this.ndim];
-//         y[p] = this.node[P[p] * this.ndim + 1];
-//       }
-//       const [centerGeom, centerField] = this.infinite[ie]
-//         ? this.infiniteDeriv(0, 0)
-//         : [deriv, deriv];
-//       this.getJacMartix_opt(jacMatrix, centerGeom, x, y);
-//       const det = this.getJacobian(jacMatrix);
-//       this.getJacInverse(jacInverse, jacMatrix);
+    const centerResults = [];
+    this.getFormDeriv(deriv, 0, 0);
+    for (let ie = 0; ie < this.esize; ie++) {
+      const thermalStress = this.infinite[ie] ? 0 : sigmaT;
+      for(let p = 0; p < this.edim; p++) {
+        P[p] = this.elem[ie * this.edim + p];
+        x[p] = this.node[P[p] * this.ndim];
+        y[p] = this.node[P[p] * this.ndim + 1];
+      }
+      const [centerGeom, centerField] = this.infinite[ie]
+        ? this.infiniteDeriv(0, 0)
+        : [deriv, deriv];
+      this.getJacMartix_opt(jacMatrix, centerGeom, x, y);
+      const det = this.getJacobian(jacMatrix);
+      this.getJacInverse(jacInverse, jacMatrix);
+
+      let eps_11 = ex;
+      let eps_22 = ey;
+      let eps_12 = exy;
+
+      for (let p = 0; p < this.edim; p++) {
+        const dNx = jacInverse[0] * centerField[p]
+                  + jacInverse[2] * centerField[this.edim + p];
+
+        const dNy = jacInverse[1] * centerField[p]
+                  + jacInverse[3] * centerField[this.edim + p];
+
+        const ux = correction[P[p] * this.udim];
+        const uy = correction[P[p] * this.udim + 1];
+
+        eps_11 += dNx * ux;
+        eps_22 += dNy * uy;
+        eps_12 += 0.5 * (dNy * ux + dNx * uy);
+      }
+
+      centerResults.push({
+        ie,
+        x: this.infinite[ie] ? (x[1]+x[2])/2 : x.reduce((sum, value) => sum + value, 0) / this.edim,
+        y: this.infinite[ie] ? (y[1]+y[2])/2 : y.reduce((sum, value) => sum + value, 0) / this.edim,
+
+        eps_11,
+        eps_22,
+        eps_12,
+
+        sigma_11: (lambda + 2 * mu) * eps_11 + lambda * eps_22 - thermalStress,
+        sigma_22: lambda * eps_11 + (lambda + 2 * mu) * eps_22 - thermalStress,
+        sigma_12: 2 * mu * eps_12,
+        sigma_33: this.flag === "ПД"
+          ? lambda * (eps_11 + eps_22) - thermalStress
+          : 0,
+      });
+    }
 //
-//       let eps_11 = ex;
-//       let eps_22 = ey;
-//       let eps_12 = exy;
-//
-//       for (let p = 0; p < this.edim; p++) {
-//         const dNx = jacInverse[0] * centerField[p]
-//                   + jacInverse[2] * centerField[this.edim + p];
-//
-//         const dNy = jacInverse[1] * centerField[p]
-//                   + jacInverse[3] * centerField[this.edim + p];
-//
-//         const ux = correction[P[p] * this.udim];
-//         const uy = correction[P[p] * this.udim + 1];
-//
-//         eps_11 += dNx * ux;
-//         eps_22 += dNy * uy;
-//         eps_12 += 0.5 * (dNy * ux + dNx * uy);
-//       }
-//
-//       centerResults.push({
-//         ie,
-//         x: this.infinite[ie] ? (x[1]+x[2])/2 : x.reduce((sum, value) => sum + value, 0) / this.edim,
-//         y: this.infinite[ie] ? (y[1]+y[2])/2 : y.reduce((sum, value) => sum + value, 0) / this.edim,
-//
-//         eps_11,
-//         eps_22,
-//         eps_12,
-//
-//         sigma_11: (lambda + 2 * mu) * eps_11 + lambda * eps_22,
-//         sigma_22: lambda * eps_11 + (lambda + 2 * mu) * eps_22,
-//         sigma_12: 2 * mu * eps_12,
-//       });
-//     }
-//
-//     const e = value => value.toExponential(3).padStart(14);
-//     console.log(
-//       "  ie             x             y        eps_11        eps_22        eps_12      sigma_11      sigma_22      sigma_12"
-//     );
-//     for(const r of centerResults) {
-//       console.log(
-//         String(r.ie).padStart(4) +
-//         e(r.x) + e(r.y) +
-//         e(r.eps_11) + e(r.eps_22) + e(r.eps_12) +
-//         e(r.sigma_11) + e(r.sigma_22) + e(r.sigma_12)
-//       );
-//     }
+    const e = value => value.toExponential(3).padStart(14);
+    console.log(
+      "  ie             x             y        eps_11        eps_22        eps_12      sigma_11      sigma_22      sigma_12"
+    );
+    for(const r of centerResults) {
+      console.log(
+        String(r.ie).padStart(4) +
+        e(r.x) + e(r.y) +
+        e(r.eps_11) + e(r.eps_22) + e(r.eps_12) +
+        e(r.sigma_11) + e(r.sigma_22) + e(r.sigma_12)
+      );
+    }
 
 
 

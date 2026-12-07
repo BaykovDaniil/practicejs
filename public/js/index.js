@@ -123,7 +123,7 @@ export class FEM {
     this.initia_colors();
 
     for (let i = 0; i < nsize * udim / 2; i++){
-      r = Math.sqrt(result[2 * i] * result[2 * i] + result[2 * i] * result[2 * i]);
+      r = Math.sqrt(result[2 * i] * result[2 * i] + result[2 * i + 1] * result[2 * i + 1]);
       if (r > max)
         max = r;
       if (r < min)
