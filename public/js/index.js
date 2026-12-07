@@ -69,6 +69,10 @@ export class FEM {
     if (this.mesh.morphTargetInfluences[0] < -1) this.frameInk *= -1;
   }
 
+  dist(l1, l2) {
+    return Math.sqrt(l1 * l1 + l2 * l2);
+  }
+
 	createGeometry() {
 
     const node = this.model.node;
@@ -79,35 +83,9 @@ export class FEM {
     const edim = this.model.edim;
     const nsize = this.model.nsize;
     const esize = this.model.esize;
-//
-//     const positions = [];
-//     const displacements = [];
-//     const i = [];
-//     const edges = new Set();
-//
-//    	for ( let P = 0; P < nsize; P ++ ) {
-//
-// 			positions.push( node[ P * ndim ], node[ P * ndim + 1 ], 0 );
-// 			displacements.push( result[ P * udim ], result[ P * udim + 1 ], 0 );
-//
-// 		}
-//
-//     for (let ie = 0; ie < esize; ie++){
-//       for (let p = 0; p < edim; p++){
-//
-//         const P = elem[ie * edim + p];
-//         const Q = elem[ie * edim + (p + 1) % edim];
-//         const edge = '${Math.min(P, Q)}, ${Math.max(P,Q)}';
-//
-//         if (edges.has(edge))
-//           continue;
-//         edges.add(edge);
-//         i.push(P, Q);
-//       }
-//     }
 
     const scale = 1.2;
-    const scale2 = 1e3;
+    const scale2 = 7e1;
     const geometry = new BufferGeometry;
 
     geometry.morphAttributes.position = [];
@@ -121,6 +99,7 @@ export class FEM {
     let min = 100;
     let r = 0;
     this.initia_colors();
+
 
     for (let i = 0; i < nsize * udim / 2; i++){
       r = Math.sqrt(result[2 * i] * result[2 * i] + result[2 * i + 1] * result[2 * i + 1]);
@@ -146,13 +125,13 @@ export class FEM {
         node[ndim * P[3] + 0], node[ndim * P[3] + 1], 0, //v3
       );
       color.push(
-        ...this.colorFunc(max, min, Math.sqrt(result[2 * P[0] + 0]*result[2 * P[0] + 0] + result[2 * P[0] + 1]*result[2 * P[0] + 1])), //v0
-        ...this.colorFunc(max, min, Math.sqrt(result[2 * P[1] + 0]*result[2 * P[1] + 0] + result[2 * P[1] + 1]*result[2 * P[1] + 1])), //v1
-        ...this.colorFunc(max, min, Math.sqrt(result[2 * P[2] + 0]*result[2 * P[2] + 0] + result[2 * P[2] + 1]*result[2 * P[2] + 1])), //v2
+        ...this.colorFunc(max, min, this.dist(result[2 * P[0] + 0], result[2 * P[0] + 1])), //v0
+        ...this.colorFunc(max, min, this.dist(result[2 * P[1] + 0], result[2 * P[1] + 1])), //v1
+        ...this.colorFunc(max, min, this.dist(result[2 * P[2] + 0], result[2 * P[2] + 1])), //v2
 
-        ...this.colorFunc(max, min, Math.sqrt(result[2 * P[0] + 0]*result[2 * P[0] + 0] + result[2 * P[0] + 1]*result[2 * P[0] + 1])), //v0
-        ...this.colorFunc(max, min, Math.sqrt(result[2 * P[2] + 0]*result[2 * P[2] + 0] + result[2 * P[2] + 1]*result[2 * P[2] + 1])), //v2
-        ...this.colorFunc(max, min, Math.sqrt(result[2 * P[3] + 0]*result[2 * P[3] + 0] + result[2 * P[3] + 1]*result[2 * P[3] + 1])), //v3
+        ...this.colorFunc(max, min, this.dist(result[2 * P[0] + 0], result[2 * P[0] + 1])), //v0
+        ...this.colorFunc(max, min, this.dist(result[2 * P[2] + 0], result[2 * P[2] + 1])), //v2
+        ...this.colorFunc(max, min, this.dist(result[2 * P[3] + 0], result[2 * P[3] + 1])), //v3
       );
       dis.push(
         scale2 * result[2 * P[0] + 0], scale2 * result[2 * P[0] + 1], 0,
@@ -167,48 +146,7 @@ export class FEM {
 
     geometry.setAttribute('position', new Float32BufferAttribute(position, 3));
     geometry.setAttribute('color', new Float32BufferAttribute(color, 3));
-    // const positionAttribute = geometry.attributes.position;
 
-//     for (let i = 0; i < positionAttribute.count; i++){
-//
-//       const x = positionAttribute.getX(i);
-//       const y = positionAttribute.getY(i);
-//       const z = positionAttribute.getZ(i);
-//
-//       // defPositions.push(
-//       //   x * scale,
-//       //   y * scale,
-//       //   z * scale
-//       // )
-//
-//     }
-//
-//     const position2 = []
-//     for (let ie = 0; ie < esize; ie++){
-//       const P = [];
-//       for (let p = 0; p < edim; p++){
-//         P.push(elem[ie * edim + p]);
-//       }
-//
-//       position2.push(
-//         node[ndim * P[0] + 0], node[ndim * P[0] + 1], 0, //v0
-//         node[ndim * P[1] + 0], node[ndim * P[1] + 1], 0, //v1
-//         node[ndim * P[2] + 0], node[ndim * P[2] + 1], 0, //v2
-//
-//         node[ndim * P[0] + 0], node[ndim * P[0] + 1], 0, //v0
-//         node[ndim * P[2] + 0], node[ndim * P[2] + 1], 0, //v2
-//         node[ndim * P[3] + 0], node[ndim * P[3] + 1], 0, //v3
-//       );
-//       dis.push(
-//         scale2*result[2 * P[0] + 0], scale2*result[2 * P[0] + 1], 0,
-//         scale2*result[2 * P[1] + 0], scale2*result[2 * P[1] + 1], 0,
-//         scale2*result[2 * P[2] + 0], scale2*result[2 * P[2] + 1], 0,
-//
-//         scale2*result[2 * P[0] + 0], scale2*result[2 * P[0] + 1], 0,
-//         scale2*result[2 * P[2] + 0], scale2*result[2 * P[2] + 1], 0,
-//         scale2*result[2 * P[3] + 0], scale2*result[2 * P[3] + 1], 0,
-//       )
-//     }
 
     for (let i = 0; i < position.length; i++)
       defPositions.push(position[i] + dis[i])

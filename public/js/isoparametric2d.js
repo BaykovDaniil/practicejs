@@ -1,4 +1,4 @@
-import { Vector3 } from "three";
+import { RGBA_ASTC_5x4_Format, RGBA_ASTC_8x5_Format, Vector3 } from "three";
 import { axialForcesPrint, cg, logm, printResult, printSCR } from "./helper.js";
 // import { sqrt } from "three/tsl";
 // COO -> CSR на следующую пару сделать
@@ -11,6 +11,12 @@ import { axialForcesPrint, cg, logm, printResult, printSCR } from "./helper.js";
 //
 // создать тепловую карту поля перемещений от min до max
 // https://www.shadertoy.com/view/4sfyWn
+//
+//
+// Массовые силы!!! 9.81
+// E = 2.6e11
+// +-0.5 - метр
+//
 
 class Isoparametric2d {
 
@@ -18,7 +24,7 @@ class Isoparametric2d {
   static ndim = 2; // степень свободы узла на плоскости 2Д
   static udim = 2;
   static kdim = this.udim * this.edim;
-  constructor(flag = "ПД") {
+  constructor(flag = "ПН") {
     this.edim = Isoparametric2d.edim;
     this.ndim = Isoparametric2d.ndim;
     this.udim = Isoparametric2d.udim;
@@ -26,48 +32,64 @@ class Isoparametric2d {
 
     // this.pdim = 3;
     this.elem = [
-      0, 1, 2, 3
+      0,1,2,3
+      //
+      // 0, 4, 8, 7,
+      // 4, 1, 5, 8,
+      // 5, 2, 6, 8,
+      // 6, 3, 7, 8,
     ];
 
     this.node = [// [cm]
       -0.5, -0.5,
       0.5, -0.5,
       0.5, 0.5,
-      -0.5, 0.5
+      -0.5, 0.5,
+      // 0, -0.5,
+      // 0.5, 0,
+      // 0, 0.5,
+      // -0.5, 0,
+      // 0, 0,
     ];
 
-    this.elastic = [20.6, 0.3]; // { [MN/cm2], [1]}: модуль Юнга и коэфф. Пуассона
+    this.elastic = [2.06e11, 0.3]; // { [MN/cm2], [1]}: модуль Юнга и коэфф. Пуассона
     this.flag = flag; // "ПД" — плоская деформация, "ПН" — плоское напряжение
     this.thikness = 1.0; // [cm]: толщина
     this.alpha = 11.3e-06;
-    this.thetta = 10;
-    // this.eparam = [ // E|N/cm2|, A|cm2|, J|cm4| by element
-    //   20e+6, 30, 400,
-    // ];
+    this.thetta = 100;
+    this.ro = 7850; // [кг/м3]
+    this.g = 9.81; // [м/с2]
+    this.bodyForces = [0, -this.ro * this.g]; // [МН/см3]
 
     this.load = [ // [ux,uy]
         0.0, 0.0,
         0.0, 0.0,
         0.0, 0.0,
-        0.0, 0.0
+        0.0, 0.0,
+        // 0.0, 0.0,
+        // 0.0, 0.0,
+        // 0.0, 0.0,
+        // 0.0, 0.0,
+        // 0.0, 0.0,
     ];
 
     this.surfaceLoads = [ // [ie, грань, P], грань локальными номерами узлов
-      [0, 2, 2e-3],
+      // [2, 1, 2e-6],
+      // [3, 0, 2e-6],
+      //
+      [0, 2, 2e-6]
     ];
 
-
-    // this.ieload = { // [py,mz]
-    //     0: [10, 10],
-    //     1: [10, 10]
-    // };
-
-    // Только нулевые!!!!
     this.bound = [ // [cm]: Кинематические граничные условия
       0.0, 0.0,
       0.0, 0.0,
       undefined, undefined,
       undefined, undefined,
+      // 0.0, 0.0,
+      // undefined, undefined,
+      // undefined, undefined,
+      // undefined, undefined,
+      // undefined, undefined,
     ];
 
     this.infinite = {};
@@ -395,8 +417,6 @@ class Isoparametric2d {
       }
     }
 
-    throw new RangeError("Позиция отсутствует в CSR");
-
   }
 
   applyKinematicCsr(N, u, f, I, J, Val) {
@@ -440,6 +460,7 @@ class Isoparametric2d {
   }
 
   infiniteData(load) {
+
     const parent = new Array(this.nsize);
     const ray = new Array(this.nsize);
     const count = new Array(this.nsize).fill(0);
@@ -462,13 +483,13 @@ class Isoparametric2d {
       const ex = x(P1) - x(P), ey = y(P1) - y(P);
       const sign = Math.sign(ax*ey - ay*ex);
 
-      // Внешняя нормаль к грани и заданное на ней давление.
+      // Внешняя нормаль к грани и заданное на ней давление
       const face = (f, dx, dy) => {
         const L = Math.hypot(dx, dy);
         return [sign*dy/L, -sign*dx/L, pressure[4*ie + f]];
       };
 
-      // Направление RR1; для равных параллельных лучей берём направление PP1.
+      // Направление RR1; для равных параллельных лучей берём направление PP1
       let dx = bx - ax, dy = by - ay;
       if (dx === 0 && dy === 0) {
         dx = ex;
@@ -505,7 +526,6 @@ class Isoparametric2d {
       xy = (p2 - p)*nx*ny;
     }
 
-    // Вычитаем тягу дальнего поля на основании; nxL, nyL включают его длину.
     for (const [P, P1, nxL, nyL] of bases) {
       for (const i of [P, P1]) {
         load[2*i]     -= this.thikness/2 * (xx*nxL + xy*nyL);
@@ -513,6 +533,7 @@ class Isoparametric2d {
       }
     }
     return {parent, xx, yy, xy};
+
   }
 
   addSurfaceLoads(load) {
@@ -566,47 +587,14 @@ class Isoparametric2d {
         const ny = -orientation * dxDs / Js;
 
         for (let p = 0; p < this.edim; p++) {
-          const k =
-            shape[p] * pressure * this.thikness * Js * weight[g];
+          const k = shape[p] * pressure * this.thikness * Js * weight[g];
 
-          // индекс компоненты Fx глобального узла nodes[p]
-          const dof = nodes[p] * this.udim;
-
-          load[dof] -= k * nx;
-          load[dof + 1] -= k * ny;
+          load[nodes[p] * this.udim + 0] -= k * nx;
+          load[nodes[p] * this.udim + 1] -= k * ny;
         }
       }
     }
   }
-
-
-
-
-//   applyKinematicCsr(N, u, f, I, J, Val) {
-//
-//     for(let p = 0; p < N; p++) {
-//       if(u[p] !== undefined) {
-//         for(let k = I[p]; k < I[p + 1]; k++) {
-//           if(J[k] === p) {
-//             f[p] = Val[k] * u[p];
-//           }
-//           else {
-//             Val[k] = 0;
-//           }
-//         }
-//       }
-//       else{
-//         for(let k = I[p]; k < I[p + 1]; k++) {
-//           const q = J[k];
-//           if(u[q] !== undefined) {
-//             f[p] -= Val[k] * u[q];
-//             Val[k] = 0;
-//           }
-//         }
-//       }
-//     }
-//
-//   }
 
   printSCR_Matrix_new(M, N, nz, Val, I, J) {
 
@@ -638,7 +626,7 @@ class Isoparametric2d {
 
     const flag_a = 'v';
 
-    const flag_b = 'v';
+    const flag_b = 'v'; // if == 'a', то селективное интегрирование
 
     const gauss = [-1 / Math.sqrt(3), 1 / Math.sqrt(3)];
     const weight = [1, 1];
@@ -749,34 +737,21 @@ class Isoparametric2d {
                       + jacInverse[3] * deriv[this.edim + p];
           }
 
-          // const xi1 = gauss[i];
-          // const xi2 = gauss[j];
-
-          // this.getFormDeriv(deriv, xi1, xi2);
-          // this.getJacMartix(jacMatrix, xi1, xi2,
-          //   x[0], x[1], x[2], x[3],
-          //   y[0], y[1], y[2], y[3]);
-
-          // const det = this.getJacobian(jacMatrix);
-          // this.getJacInverse(jacInverse, jacMatrix);
-
-          // // Производные по x, y
-          // for (let p = 0; p < this.edim; p++) {
-          //   dNdx[p] = jacInverse[0] * deriv[p]
-          //             + jacInverse[2] * deriv[this.edim + p];
-          //   dNdy[p] = jacInverse[1] * deriv[p]
-          //             + jacInverse[3] * deriv[this.edim + p];
-          // }
-
           const k = this.thikness * Math.abs(det) * weight[i] * weight[j];
 
           if (!this.infinite[ie]) {
+
+            const f = new Array(this.edim);
+            this.getForm(f, gauss[i], gauss[j]);
             for (let p = 0; p < this.edim; p++) {
               load[2 * P[p]]     -= k * (xx * dNdx[p] + xy * dNdy[p]);
               load[2 * P[p] + 1] -= k * (xy * dNdx[p] + yy * dNdy[p]);
 
               load[2 * P[p]]     += k * sigmaT * dNdx[p];
               load[2 * P[p] + 1] += k * sigmaT * dNdy[p];
+
+              load[2 * P[p]]     += k * f[p] * this.bodyForces[0];
+              load[2 * P[p] + 1] += k * f[p] * this.bodyForces[1];
             }
           }
 
@@ -884,15 +859,6 @@ class Isoparametric2d {
               const globalRow = P[p] * this.udim + i;
               const globalCol = P[q] * this.udim + j;
 
-              // globalStiffness[globalRow * N + globalCol] +=
-              //   elemStiffness[row * this.kdim + col];
-              // let l = 0;
-              // if (globalCol === globalCol) {
-              //   l = mu / 6;
-              // }
-              // else {
-              //   l = 0;
-              // }
               const index = this.getCsrIndex(globalRow, globalCol, I, J);
               Val[index] += elemStiffness[row * this.kdim + col];
             }
@@ -900,10 +866,6 @@ class Isoparametric2d {
         }
       }
     }
-
-    // if (flag_a === 'a') {
-
-    // }
 
 
     console.log('Matrix before applying kinematic');
@@ -933,6 +895,8 @@ class Isoparametric2d {
     // this.printSCR_Matrix_new(N, N, Val.length, Val, I, J);
 
     const result = new Array(N).fill(0);
+    console.log(load);
+    console.log(this.bodyForces);
 
     const { succesfull, error } =
         cg(N, I, J, Val, load, 1, result);
@@ -948,7 +912,7 @@ class Isoparametric2d {
         result[2*q + 1] = result[2*p + 1]/2;
       }
     }
-    const correction = result.slice();
+    const copy_res = result.slice();
     for (let i = 0; i < N; i++) result[i] += uFar[i];
     this.result = result;
     printResult(this.ndim, this.node, result, 14, 6);
@@ -981,12 +945,12 @@ class Isoparametric2d {
         const dNy = jacInverse[1] * centerField[p]
                   + jacInverse[3] * centerField[this.edim + p];
 
-        const ux = correction[P[p] * this.udim];
-        const uy = correction[P[p] * this.udim + 1];
+        const ux = copy_res[P[p] * this.udim];
+        const uy = copy_res[P[p] * this.udim + 1];
 
         eps_11 += dNx * ux;
         eps_22 += dNy * uy;
-        eps_12 += 0.5 * (dNy * ux + dNx * uy);
+        eps_12 += 1 * (dNy * ux + dNx * uy);
       }
 
       centerResults.push({
@@ -998,9 +962,14 @@ class Isoparametric2d {
         eps_22,
         eps_12,
 
-        sigma_11: (lambda + 2 * mu) * eps_11 + lambda * eps_22 - thermalStress,
-        sigma_22: lambda * eps_11 + (lambda + 2 * mu) * eps_22 - thermalStress,
-        sigma_12: 2 * mu * eps_12,
+        // sigma_11: (lambda + 2 * mu) * eps_11 + lambda * eps_22 - thermalStress,
+        // sigma_22: lambda * eps_11 + (lambda + 2 * mu) * eps_22 - thermalStress,
+        // sigma_12: 2 * mu * eps_12,
+        //
+        sigma_11: E/(1-v*v) * eps_11 + E/(1-v*v) * v * eps_22 - E/(1-v)*this.alpha*this.thetta,
+        sigma_22: E/(1-v*v) * v * eps_11 + E/(1-v*v) * eps_22 - E/(1-v)*this.alpha*this.thetta,
+        sigma_12: E/(1+v)/2 * eps_12,
+
         sigma_33: this.flag === "ПД"
           ? lambda * (eps_11 + eps_22) - thermalStress
           : 0,
